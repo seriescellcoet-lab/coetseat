@@ -1,0 +1,130 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Find your exam seat</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f2f5fb;color:#1b2533}
+.top{background:#14305e;color:#fff;padding:18px 16px 22px;text-align:center}
+.top .c{font-size:14px;font-weight:700;letter-spacing:.4px;opacity:.9}.top .e{font-size:19px;font-weight:800;margin-top:4px}
+.top .t{display:inline-block;margin-top:10px;background:#fff;color:#14305e;font-weight:800;padding:5px 14px;border-radius:20px;font-size:15px}
+.card{background:#fff;margin:-12px 14px 14px;border-radius:14px;box-shadow:0 2px 10px rgba(20,48,94,.12);padding:16px}
+label{display:block;font-weight:700;font-size:14px;margin:4px 0 6px}
+select,input{width:100%;font-size:20px;padding:12px;border:2px solid #c5d0e3;border-radius:10px;background:#fff;color:#1b2533}
+select:focus,input:focus{outline:none;border-color:#1565c0}
+.f{margin-bottom:14px}
+button{width:100%;font-size:20px;font-weight:800;padding:14px;border:0;border-radius:10px;background:#2e7d32;color:#fff}
+button:disabled{opacity:.6}
+.res{margin:0 14px 14px}
+.r{background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(20,48,94,.10);margin-bottom:12px;overflow:hidden;border-left:8px solid #1565c0}
+.r .when{background:#e8f0fc;color:#14305e;font-weight:800;padding:8px 14px;font-size:15px}
+.r .when.today{background:#fff3cd;color:#7a5200}
+.r .b{padding:12px 14px}
+.r .room{font-size:15px;color:#555}.r .room b{display:block;font-size:40px;color:#14305e;line-height:1.1}
+.r .seat{margin-top:8px;font-size:16px;line-height:1.4}
+.r.pa{border-left-color:#c62828}.r.miss{border-left-color:#999}
+.who{font-weight:800;font-size:17px;margin:4px 0 10px;color:#14305e}
+.msg{background:#fff;border-radius:12px;padding:14px;margin:0 14px 14px;font-size:15px}
+.note{font-size:13px;color:#566;text-align:center;margin:10px 16px 28px;line-height:1.5}
+.load{text-align:center;padding:20px;color:#566}
+</style></head><body>
+<div class="top"><div class="c" id="col">Series Examination</div><div class="e" id="ex">Find your exam seat</div><div class="t">Find your seat</div></div>
+<div class="card">
+  <div class="load" id="load">Loading...</div>
+  <div id="form" style="display:none">
+    <div class="f"><label for="cls">Your class</label><select id="cls"></select></div>
+    <div class="f"><label for="roll">Your roll number</label><input id="roll" type="number" inputmode="numeric" min="1" placeholder="e.g. 23"></div>
+    <button id="go">Find my seat</button>
+  </div>
+</div>
+<div class="res" id="res"></div>
+<div class="note">If anything here looks wrong, follow the notice board and ask the exam cell.</div>
+<script>
+/* =====================================================================
+   PASTE THE SEAT FINDER LINK HERE (the Web app URL that ends in /exec,
+   from Apps Script > Deploy > Manage deployments), between the quotes:      */
+const API = 'https://script.google.com/macros/s/AKfycbyAbVsKhNPXTE6aaG042VxFGETUvgq91ileR4VS_ds1Lj1qT2xmvT2GmRcTaX0GT0M/exec';
+/* ===================================================================== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const fmt = d => { const [y,m,dd] = d.split('-'); return DAYS[new Date(+y, m-1, +dd).getDay()] + ', ' + dd + '/' + m + '/' + y; };
+const today = (() => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth()+1).padStart(2,'0') + '-' + String(n.getDate()).padStart(2,'0'); })();
+function show(h) { $('#res').innerHTML = h; }
+let PD = null;
+const API_URL = new URLSearchParams(location.search).get('api') || API;
+/* one call to the seat finder server (JSONP, works from github.io); retries when Google is busy */
+function api(params) {
+  return new Promise((ok, no) => {
+    const cb = 'cb' + Date.now() + Math.floor(Math.random() * 1e6), sc = document.createElement('script');
+    let done = false; const end = () => { done = true; delete window[cb]; sc.remove(); };
+    const t = setTimeout(() => { if (!done) { end(); no(new Error('timeout')); } }, 25000);
+    window[cb] = d => { clearTimeout(t); end(); (d && d.error === 'busy') ? no(new Error('busy')) : ok(d); };
+    sc.onerror = () => { clearTimeout(t); if (!done) { end(); no(new Error('network')); } };
+    sc.src = API_URL + (API_URL.indexOf('?') < 0 ? '?' : '&') + new URLSearchParams(Object.assign({}, params, { callback: cb })).toString();
+    document.body.appendChild(sc);
+  });
+}
+const POS = { L: 'left', M: 'middle', R: 'right' };
+const SIDE = { L: 'Left', M: 'Middle', R: 'Right' };
+function seatText(c) {
+  if (c[0] === 'S') { const l = c.slice(1); return 'Seat ' + l + ' (column ' + l.replace(/\d+$/, '') + ' from the left, seat ' + l.replace(/^\D+/, '') + ' from the board)'; }
+  if (c[0] === 'T') return c.slice(1);
+  const p = c.split('.'); return (SIDE[p[0]] ? SIDE[p[0]] + ' column' : 'Column ' + p[0]) + ' \u00b7 Bench ' + p[1] + ' \u00b7 ' + (SIDE[p[2]] || '') + ' seat';
+}
+function localFind(cls, roll) {
+  roll = parseInt(roll, 10); const s = PD.s, c = s.classes[cls], out = [];
+  if (!(roll > 0)) return { error: 'Choose your class and type your roll number.' };
+  if (c) {
+    const v = c.st[roll];
+    if (v !== undefined) out.push(s.open ? { date: s.date, session: s.session, room: c.rooms[v], sc: (c.sc || {})[roll] } : { date: s.date, session: s.session, room: c.rooms[v], hm: s.hm });
+    else if (c.pa.indexOf(roll) >= 0) out.push({ date: s.date, session: s.session, pa: true });
+    else out.push({ date: s.date, session: s.session, missing: true });
+  }
+  return { cls: cls, roll: roll, results: out };
+}
+function start(ix) {
+  $('#load').style.display = 'none';
+  if (ix.college) $('#col').textContent = ix.college;
+  if (ix.exam) $('#ex').textContent = ix.exam;
+  if (!ix.classes.length) { $('#load').style.display = 'block'; $('#load').textContent = 'Seating for the next exam is not published yet. Please check again later or see the notice board.'; return; }
+  $('#cls').innerHTML = '<option value="">Choose your class</option>' + ix.classes.map(c => '<option>' + esc(c) + '</option>').join('');
+  $('#form').style.display = 'block';
+  try { const s = JSON.parse(localStorage.getItem('seatfinder') || '{}'); if (s.cls && ix.classes.indexOf(s.cls) >= 0) $('#cls').value = s.cls; if (s.roll) $('#roll').value = s.roll; } catch (e) {}
+}
+const wait = n => Math.min(8000, 1200 * Math.pow(1.6, n)) + Math.random() * 1500;
+const semN = c => +((c.match(/^S(\d+)/i) || [0, 99])[1]);
+function loadPD(n) {
+  if (!/^https?:\/\//.test(API_URL)) { $('#load').textContent = 'The seat finder link is not set yet. Please follow the notice board.'; return; }
+  api({ api: 'data' }).then(d => { PD = d; start({ college: PD.college, exam: PD.exam, classes: PD.s ? Object.keys(PD.s.classes).sort((a, b) => semN(a) - semN(b) || (a < b ? -1 : 1)) : [] }); })
+    .catch(() => { if (n < 6) { $('#load').textContent = 'Many students are opening this page now. Loading again...'; setTimeout(() => loadPD(n + 1), wait(n)); } else $('#load').innerHTML = 'The page is busy right now. <a href="" style="color:#1565c0;font-weight:700">Tap here to try again</a> in a few seconds.'; });
+}
+loadPD(0);
+function go() {
+  const cls = $('#cls').value, roll = $('#roll').value;
+  if (!cls || !roll) { show('<div class="msg">Choose your class and type your roll number.</div>'); return; }
+  try { localStorage.setItem('seatfinder', JSON.stringify({ cls: cls, roll: roll })); } catch (e) {}
+  $('#go').disabled = true; show('<div class="load">Searching...</div>');
+  ask(cls, roll, 0);
+}
+function ask(cls, roll, n) {
+  // seats not in this page yet and the time has come: ask the server (it checks the time itself)
+  if (PD && PD.s && (PD.s.open || Date.now() < PD.s.at)) { setTimeout(() => render(localFind(cls, roll)), 150); return; }
+  api({ api: 'find', cls: cls, roll: roll }).then(render).catch(e => {
+    if (n < 6) { show('<div class="load">Busy: many students are searching now. Searching again... (' + (n + 1) + ')</div>'); setTimeout(() => ask(cls, roll, n + 1), wait(n)); return; }
+    $('#go').disabled = false; show('<div class="msg">Too many students are searching right now. Wait a few seconds, then tap <b>Search again</b>.<br><button onclick="go()" style="margin-top:10px">Search again</button></div>');
+  });
+}
+function render(r) {
+    $('#go').disabled = false;
+    if (r.error) { show('<div class="msg">' + esc(r.error) + '</div>'); return; }
+    if (!r.results.length) { show('<div class="msg">' + esc(r.cls) + ' has no exam in this session.</div>'); return; }
+    let h = '<div class="who">' + esc(r.cls) + ' &nbsp; Roll ' + r.roll + '</div>';
+    if (r.past) h += '<div class="msg">These are the latest published sessions (already over).</div>';
+    r.results.forEach(x => {
+      const when = '<div class="when' + (x.date === today ? ' today' : '') + '">' + (x.date === today ? 'TODAY &nbsp; ' : '') + fmt(x.date) + ' &nbsp; ' + esc(x.session) + '</div>';
+      if (x.pa) h += '<div class="r pa">' + when + '<div class="b">This roll number is marked <b>PA (permanent absentee)</b> and has no seat. Contact the exam cell.</div></div>';
+      else if (x.missing) h += '<div class="r miss">' + when + '<div class="b">Roll number ' + r.roll + ' is not in the ' + esc(r.cls) + ' list for this session. Check your roll number, or ask the exam cell.</div></div>';
+      else h += '<div class="r">' + when + '<div class="b"><div class="room">Room<b>' + esc(x.room) + '</b></div>' + (x.sc ? '<div class="seat"><b>' + esc(seatText(x.sc)) + '</b><br><small>Columns as seen facing the board. Benches counted from the board.</small></div>' : '<div class="seat">Your exact seat shows here from <b>' + esc(x.hm || '15 minutes before the exam') + '</b> (15 minutes before the exam). It is also on the chart at the room door.</div>') + '</div></div>';
+    });
+    show(h);
+}
+$('#go').onclick = go;
+$('#roll').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+</script></body></html>
