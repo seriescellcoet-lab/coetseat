@@ -86,14 +86,35 @@ function start(ix) {
   if (!ix.classes.length) { $('#load').style.display = 'block'; $('#load').textContent = 'Seating for the next exam is not published yet. Please check again later or see the notice board.'; return; }
   $('#cls').innerHTML = '<option value="">Choose your class</option>' + ix.classes.map(c => '<option>' + esc(c) + '</option>').join('');
   $('#form').style.display = 'block';
-  try { const s = JSON.parse(localStorage.getItem('seatfinder') || '{}'); if (s.cls && ix.classes.indexOf(s.cls) >= 0) $('#cls').value = s.cls; if (s.roll) $('#roll').value = s.roll; } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem('seatfinder') || '{}'); if (s.cls && ix.classes.indexOf(s.cls) >= 0) { $('#cls').value = s.cls; if (s.roll) { $('#roll').value = s.roll; welcome(s); } } } catch (e) {}
+}
+/* remember me: this phone keeps the class and roll number, so next time it is one tap */
+function welcome(s) {
+  if ($('#res').innerHTML) return;
+  show('<div class="msg back">Welcome back <b>' + esc(s.cls) + ' &nbsp; Roll ' + esc(s.roll) + '</b><button id="again" style="margin-top:10px">Show my seat</button><a href="#" id="notme" style="display:block;text-align:center;margin-top:10px;color:#1565c0;font-weight:700">Not me / change</a></div>');
+  $('#again').onclick = go;
+  $('#notme').onclick = e => { e.preventDefault(); try { localStorage.removeItem('seatfinder'); } catch (x) {} $('#cls').value = ''; $('#roll').value = ''; show(''); $('#cls').focus(); };
+}
+/* one count per phone per session for the exam cell's usage figure (students never see it) */
+function sendPing() { api({ api: 'ping' }).catch(() => {}); }
+function countOnce(r) {
+  try {
+    const x = (r.results || [])[0]; if (!x) return;
+    const k = 'sfping|' + x.date + ' ' + x.session; if (localStorage.getItem(k)) return;
+    localStorage.setItem(k, '1'); setTimeout(() => { try { sendPing(); } catch (e) {} }, Math.random() * 20000);
+  } catch (e) {}
 }
 const wait = n => Math.min(8000, 1200 * Math.pow(1.6, n)) + Math.random() * 1500;
 const semN = c => +((c.match(/^S(\d+)/i) || [0, 99])[1]);
+const classList = () => PD.s ? Object.keys(PD.s.classes).sort((a, b) => semN(a) - semN(b) || (a < b ? -1 : 1)) : [];
+function startPD() { start({ college: PD.college, exam: PD.exam, classes: classList() }); }
+function refreshClasses() { const v = $('#cls').value, cl = classList(); if (!cl.length) { startPD(); return; } $('#cls').innerHTML = '<option value="">Choose your class</option>' + cl.map(c => '<option>' + esc(c) + '</option>').join(''); if (cl.indexOf(v) >= 0) $('#cls').value = v; }
 function loadPD(n) {
   if (!/^https?:\/\//.test(API_URL)) { $('#load').textContent = 'The seat finder link is not set yet. Please follow the notice board.'; return; }
-  api({ api: 'data' }).then(d => { PD = d; start({ college: PD.college, exam: PD.exam, classes: PD.s ? Object.keys(PD.s.classes).sort((a, b) => semN(a) - semN(b) || (a < b ? -1 : 1)) : [] }); })
-    .catch(() => { if (n < 6) { $('#load').textContent = 'Many students are opening this page now. Loading again...'; setTimeout(() => loadPD(n + 1), wait(n)); } else $('#load').innerHTML = 'The page is busy right now. <a href="" style="color:#1565c0;font-weight:700">Tap here to try again</a> in a few seconds.'; });
+  // show the last copy on this phone at once (same session only), then refresh it quietly
+  if (n === 0) try { const c = JSON.parse(localStorage.getItem('sfpd') || 'null'); if (c && c.s && c.s.date >= today) { PD = c; startPD(); } } catch (e) { }
+  api({ api: 'data' }).then(d => { const had = !!PD; PD = d; try { localStorage.setItem('sfpd', JSON.stringify(d)); } catch (e) { } if (!had || $('#form').style.display !== 'block') startPD(); else refreshClasses(); })
+    .catch(() => { if (PD) { if (n < 3) setTimeout(() => loadPD(n + 1), wait(n)); return; } if (n < 6) { $('#load').textContent = 'Many students are opening this page now. Loading again...'; setTimeout(() => loadPD(n + 1), wait(n)); } else $('#load').innerHTML = 'The page is busy right now. <a href="" style="color:#1565c0;font-weight:700">Tap here to try again</a> in a few seconds.'; });
 }
 loadPD(0);
 function go() {
@@ -121,9 +142,10 @@ function render(r) {
       const when = '<div class="when' + (x.date === today ? ' today' : '') + '">' + (x.date === today ? 'TODAY &nbsp; ' : '') + fmt(x.date) + ' &nbsp; ' + esc(x.session) + '</div>';
       if (x.pa) h += '<div class="r pa">' + when + '<div class="b">This roll number is marked <b>PA (permanent absentee)</b> and has no seat. Contact the exam cell.</div></div>';
       else if (x.missing) h += '<div class="r miss">' + when + '<div class="b">Roll number ' + r.roll + ' is not in the ' + esc(r.cls) + ' list for this session. Check your roll number, or ask the exam cell.</div></div>';
-      else h += '<div class="r">' + when + '<div class="b"><div class="room">Room<b>' + esc(x.room) + '</b></div>' + (x.sc ? '<div class="seat"><b>' + esc(seatText(x.sc)) + '</b><br><small>Columns as seen facing the board. Benches counted from the board.</small></div>' : '<div class="seat">Your exact seat shows here from <b>' + esc(x.hm || '15 minutes before the exam') + '</b> (15 minutes before the exam). It is also on the chart at the room door.</div>') + '</div></div>';
+      else h += '<div class="r">' + when + '<div class="b"><div class="room">Room<b>' + esc(x.room) + '</b></div>' + (x.sc ? '<div class="seat"><b>' + esc(seatText(x.sc)) + '</b><br><small>Columns as seen facing the board. Benches counted from the board.</small></div>' : '<div class="seat">Your exact seat shows here from <b>' + esc(x.hm || '45 minutes before the exam') + '</b> (45 minutes before the exam). It is also on the chart at the room door.</div>') + '</div></div>';
     });
     show(h);
+    countOnce(r);
 }
 $('#go').onclick = go;
 $('#roll').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
