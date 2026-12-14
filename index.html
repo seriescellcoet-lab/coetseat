@@ -49,8 +49,16 @@ const today = (() => { const n = new Date(); return n.getFullYear() + '-' + Stri
 function show(h) { $('#res').innerHTML = h; }
 let PD = null;
 const API_URL = new URLSearchParams(location.search).get('api') || API;
-/* one call to the seat finder server (JSONP, works from github.io); retries when Google is busy */
+/* one call to the seat finder server; retries when Google is busy.
+   First a plain fetch without cookies (works even when the phone is signed in to several Google
+   accounts, where Google would otherwise send the request to the wrong account); JSONP if that fails. */
 function api(params) {
+  const url = API_URL + (API_URL.indexOf('?') < 0 ? '?' : '&') + new URLSearchParams(params).toString();
+  return fetch(url, { credentials: 'omit', cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('http'); return r.json(); })
+    .then(d => { if (d && d.error === 'busy') throw new Error('busy'); return d; })
+    .catch(e => e && e.message === 'busy' ? Promise.reject(e) : apiJsonp(params));
+}
+function apiJsonp(params) {
   return new Promise((ok, no) => {
     const cb = 'cb' + Date.now() + Math.floor(Math.random() * 1e6), sc = document.createElement('script');
     let done = false; const end = () => { done = true; delete window[cb]; sc.remove(); };
